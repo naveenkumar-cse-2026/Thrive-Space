@@ -3,7 +3,7 @@ import tailwindcss from '@tailwindcss/vite';
 import { defineConfig, type Plugin } from 'vite';
 import dotenv from 'dotenv';
 import { GoogleGenAI } from '@google/genai';
-import { THRIVE_SYSTEM_INSTRUCTION, validateMessages } from './api/chat.ts';
+import { createGeminiStream, DEFAULT_GEMINI_MODEL, validateMessages } from './api/chat.ts';
 
 dotenv.config();
 
@@ -62,7 +62,7 @@ function localGeminiApiPlugin(): Plugin {
             return;
           }
 
-          const model = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
+          const model = process.env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL;
 
           try {
             const ai = new GoogleGenAI({ apiKey });
@@ -71,20 +71,12 @@ function localGeminiApiPlugin(): Plugin {
               parts: [{ text: m.content }],
             }));
 
+            const stream = await createGeminiStream(ai, model, contents);
+
             res.statusCode = 200;
             res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
             res.setHeader('Cache-Control', 'no-cache');
             res.setHeader('Connection', 'keep-alive');
-
-            const stream = await ai.models.generateContentStream({
-              model,
-              contents,
-              config: {
-                systemInstruction: THRIVE_SYSTEM_INSTRUCTION,
-                temperature: 0.75,
-                maxOutputTokens: 1024,
-              },
-            });
 
             for await (const chunk of stream) {
               const text = chunk.text;

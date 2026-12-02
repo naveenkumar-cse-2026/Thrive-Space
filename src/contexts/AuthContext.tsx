@@ -14,11 +14,13 @@ interface AuthContextValue {
   clearPasswordRecovery: () => void;
   refreshProfile: () => Promise<void>;
   signInWithEmail: (email: string, password: string, rememberMe?: boolean) => Promise<{ error: string | null }>;
-  signUpWithEmail: (fullName: string, email: string, password: string) => Promise<{ error: string | null; needsVerification: boolean }>;
+  signUpWithEmail: (fullName: string, email: string, password: string) => Promise<{ error: string | null }>;
   signInWithGoogle: () => Promise<{ error: string | null }>;
   sendPasswordReset: (email: string) => Promise<{ error: string | null }>;
   updatePassword: (newPassword: string) => Promise<{ error: string | null }>;
-  updateProfile: (updates: Partial<Pick<UserProfile, 'full_name' | 'avatar_url' | 'bio' | 'ai_consent_given'>>) => Promise<{ error: string | null }>;
+  updateProfile: (
+    updates: Partial<Pick<UserProfile, 'full_name' | 'avatar_url' | 'bio' | 'ai_consent_given'>>
+  ) => Promise<{ error: string | null }>;
   updatePreferences: (updates: Partial<UserPreferences>) => Promise<{ error: string | null }>;
   signOut: () => Promise<void>;
   deleteAccount: () => Promise<{ error: string | null }>;
@@ -34,27 +36,83 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [loading, setLoading] = useState(true);
   const [isPasswordRecovery, setIsPasswordRecovery] = useState(false);
 
-  const fetchUserData = useCallback(async (uid: string) => {
+  /**
+   * Ensures a profile and user_preferences row exist in Supabase PostgreSQL
+   * for both email/password signups and first-time Google OAuth users.
+   */
+  const ensureAndFetchUserData = useCallback(async (authUser: User) => {
     if (!isSupabaseConfigured) return;
 
+    const metaName =
+      (authUser.user_metadata?.full_name as string | undefined) ||
+      (authUser.user_metadata?.name as string | undefined) ||
+      '';
+    const metaAvatar =
+      (authUser.user_metadata?.avatar_url as string | undefined) ||
+      (authUser.user_metadata?.picture as string | undefined) ||
+      '';
+
     const [profileRes, prefsRes] = await Promise.all([
-      supabase.from('profiles').select('*').eq('id', uid).maybeSingle(),
-      supabase.from('user_preferences').select('*').eq('user_id', uid).maybeSingle(),
+      supabase.from('profiles').select('*').eq('id', authUser.id).maybeSingle(),
+      supabase.from('user_preferences').select('*').eq('user_id', authUser.id).maybeSingle(),
     ]);
 
     if (profileRes.data) {
-      setProfile(profileRes.data as UserProfile);
+      const existing = profileRes.data as UserProfile;
+      // Backfill name/avatar/email if missing (e.g. first-time Google OAuth sync)
+      if ((!existing.full_name && metaName) || (!existing.avatar_url && metaAvatar) || (!existing.email && authUser.email)) {
+        const { data: updated } = await supabase
+          .from('profiles')
+          .update({
+            full_name: existing.full_name || metaName,
+            avatar_url: existing.avatar_url || metaAvatar,
+            email: existing.email || authUser.email || '',
+          })
+          .eq('id', authUser.id)
+          .select()
+          .maybeSingle();
+        setProfile((updated as UserProfile) ?? existing);
+      } else {
+        setProfile(existing);
+      }
+    } else {
+      const { data: createdProfile } = await supabase
+        .from('profiles')
+        .upsert(
+          {
+            id: authUser.id,
+            full_name: metaName,
+            email: authUser.email ?? '',
+            avatar_url: metaAvatar,
+          },
+          { onConflict: 'id' }
+        )
+        .select()
+        .maybeSingle();
+      if (createdProfile) {
+        setProfile(createdProfile as UserProfile);
+      }
     }
+
     if (prefsRes.data) {
       setPreferences(prefsRes.data as UserPreferences);
+    } else {
+      const { data: createdPrefs } = await supabase
+        .from('user_preferences')
+        .upsert({ user_id: authUser.id }, { onConflict: 'user_id' })
+        .select()
+        .maybeSingle();
+      if (createdPrefs) {
+        setPreferences(createdPrefs as UserPreferences);
+      }
     }
   }, []);
 
   const refreshProfile = useCallback(async () => {
-    if (user?.id) {
-      await fetchUserData(user.id);
+    if (user) {
+      await ensureAndFetchUserData(user);
     }
-  }, [user?.id, fetchUserData]);
+  }, [user, ensureAndFetchUserData]);
 
   useEffect(() => {
     if (!isSupabaseConfigured) {
@@ -64,34 +122,55 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     let mounted = true;
 
-    supabase.auth.getSession().then(({ data: { session: initialSession } }) => {
-      if (!mounted) return;
-      setSession(initialSession);
-      setUser(initialSession?.user ?? null);
-      if (initialSession?.user) {
-        fetchUserData(initialSession.user.id).finally(() => {
-          if (mounted) setLoading(false);
-        });
-      } else {
-        setLoading(false);
+    const initAuth = async () => {
+      try {
+        const {
+          data: { session: initialSession },
+        } = await supabase.auth.getSession();
+
+        if (!mounted) return;
+        setSession(initialSession);
+        setUser(initialSession?.user ?? null);
+
+        if (initialSession?.user) {
+          await ensureAndFetchUserData(initialSession.user);
+        }
+      } finally {
+        if (mounted) setLoading(false);
       }
-    });
+    };
+
+    initAuth();
 
     const {
       data: { subscription },
     } = supabase.auth.onAuthStateChange((event, nextSession) => {
       if (!mounted) return;
+
       if (event === 'PASSWORD_RECOVERY') {
         setIsPasswordRecovery(true);
       }
+
+      if (event === 'SIGNED_OUT') {
+        setSession(null);
+        setUser(null);
+        setProfile(null);
+        setPreferences(null);
+        setLoading(false);
+        return;
+      }
+
       setSession(nextSession);
       setUser(nextSession?.user ?? null);
 
       if (nextSession?.user) {
-        fetchUserData(nextSession.user.id);
+        ensureAndFetchUserData(nextSession.user).finally(() => {
+          if (mounted) setLoading(false);
+        });
       } else {
         setProfile(null);
         setPreferences(null);
+        setLoading(false);
       }
     });
 
@@ -99,7 +178,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       mounted = false;
       subscription.unsubscribe();
     };
-  }, [fetchUserData]);
+  }, [ensureAndFetchUserData]);
 
   // Realtime sync for profile & preferences
   useEffect(() => {
@@ -134,58 +213,121 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const signInWithEmail = async (email: string, password: string, rememberMe = true) => {
     if (!isSupabaseConfigured) {
-      return { error: 'Supabase is not configured yet. Please add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY to your environment.' };
+      return {
+        error:
+          'Supabase is not configured yet. Please add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY to your environment.',
+      };
     }
+
+    // Never store passwords in localStorage; only remember email if requested
     if (rememberMe) {
       localStorage.setItem('thrive_remember_email', email.trim());
     } else {
       localStorage.removeItem('thrive_remember_email');
     }
 
-    const { error } = await supabase.auth.signInWithPassword({
+    const { data, error } = await supabase.auth.signInWithPassword({
       email: email.trim(),
       password,
     });
 
-    return { error: error ? friendlyAuthError(error.message) : null };
+    if (error) {
+      return { error: friendlyAuthError(error.message) };
+    }
+
+    if (data.user) {
+      await ensureAndFetchUserData(data.user);
+    }
+
+    return { error: null };
   };
 
+  /**
+   * Instant Signup (NO email verification).
+   * Requires "Confirm email" to be disabled in Supabase Auth -> Providers -> Email.
+   */
   const signUpWithEmail = async (fullName: string, email: string, password: string) => {
     if (!isSupabaseConfigured) {
       return {
-        error: 'Supabase is not configured yet. Please add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY to your environment.',
-        needsVerification: false,
+        error:
+          'Supabase is not configured yet. Please add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY to your environment.',
       };
     }
 
+    const cleanName = fullName.trim();
+    const cleanEmail = email.trim().toLowerCase();
+
     const { data, error } = await supabase.auth.signUp({
-      email: email.trim(),
+      email: cleanEmail,
       password,
       options: {
-        emailRedirectTo: `${window.location.origin}/auth`,
         data: {
-          full_name: fullName.trim(),
+          full_name: cleanName,
         },
       },
     });
 
     if (error) {
-      return { error: friendlyAuthError(error.message), needsVerification: false };
+      return { error: friendlyAuthError(error.message) };
     }
 
-    const needsVerification = Boolean(data.user && !data.session);
-    return { error: null, needsVerification };
+    // Supabase returns an obfuscated user with empty identities when email already exists
+    if (data.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) {
+      return { error: 'An account with this email already exists. Please log in instead.' };
+    }
+
+    // If session is established immediately (email confirmation disabled), sync profile & return
+    if (data.session && data.user) {
+      setSession(data.session);
+      setUser(data.user);
+      await ensureAndFetchUserData(data.user);
+      return { error: null };
+    }
+
+    // Fallback: attempt immediate sign-in in case auto-session wasn't returned
+    const { data: signInData, error: signInError } = await supabase.auth.signInWithPassword({
+      email: cleanEmail,
+      password,
+    });
+
+    if (signInError) {
+      if (signInError.message.toLowerCase().includes('email not confirmed')) {
+        return {
+          error:
+            'Account created, but email confirmation is still enabled in Supabase. Please turn OFF "Confirm email" in Supabase Dashboard → Authentication → Providers → Email.',
+        };
+      }
+      return { error: friendlyAuthError(signInError.message) };
+    }
+
+    if (signInData.user) {
+      setSession(signInData.session);
+      setUser(signInData.user);
+      await ensureAndFetchUserData(signInData.user);
+    }
+
+    return { error: null };
   };
 
+  /**
+   * Real Google OAuth via Supabase.
+   * Uses current deployed origin (window.location.origin) so it works on Vercel production without localhost.
+   */
   const signInWithGoogle = async () => {
     if (!isSupabaseConfigured) {
-      return { error: 'Supabase is not configured yet. Please configure Supabase & Google OAuth credentials first.' };
+      return {
+        error: 'Supabase is not configured yet. Please configure Supabase & Google OAuth credentials first.',
+      };
     }
 
     const { error } = await supabase.auth.signInWithOAuth({
       provider: 'google',
       options: {
-        redirectTo: `${window.location.origin}/home`,
+        redirectTo: `${window.location.origin}/auth/callback`,
+        queryParams: {
+          access_type: 'offline',
+          prompt: 'select_account',
+        },
       },
     });
 
@@ -329,7 +471,7 @@ function friendlyAuthError(message: string): string {
     return 'Incorrect email or password. Please double-check and try again.';
   }
   if (lower.includes('email not confirmed')) {
-    return 'Please verify your email address using the link we sent to your inbox before signing in.';
+    return 'Email confirmation is enabled in Supabase. Please disable "Confirm email" in Supabase Auth settings.';
   }
   if (lower.includes('already registered') || lower.includes('user already exists')) {
     return 'An account with this email already exists. Try logging in instead.';
@@ -339,6 +481,9 @@ function friendlyAuthError(message: string): string {
   }
   if (lower.includes('rate limit') || lower.includes('too many requests')) {
     return 'Too many attempts right now. Please wait a moment and try again.';
+  }
+  if (lower.includes('provider is not enabled') || lower.includes('unsupported provider')) {
+    return 'Google sign-in is not enabled yet in Supabase. Please enable the Google provider in Supabase Auth.';
   }
   return message;
 }

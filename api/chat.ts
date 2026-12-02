@@ -45,6 +45,42 @@ export function validateMessages(messages: unknown): IncomingMessage[] | null {
   return cleaned.length > 0 ? cleaned : null;
 }
 
+export const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
+
+export async function createGeminiStream(
+  ai: GoogleGenAI,
+  configuredModel: string,
+  contents: Array<{ role: string; parts: Array<{ text: string }> }>
+) {
+  const config = {
+    systemInstruction: THRIVE_SYSTEM_INSTRUCTION,
+    temperature: 0.75,
+    maxOutputTokens: 1024,
+  };
+
+  try {
+    return await ai.models.generateContentStream({
+      model: configuredModel,
+      contents,
+      config,
+    });
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : '';
+    const isModelUnavailable =
+      configuredModel !== DEFAULT_GEMINI_MODEL &&
+      (msg.includes('404') || msg.includes('NOT_FOUND') || msg.toLowerCase().includes('no longer available'));
+
+    if (isModelUnavailable) {
+      return await ai.models.generateContentStream({
+        model: DEFAULT_GEMINI_MODEL,
+        contents,
+        config,
+      });
+    }
+    throw err;
+  }
+}
+
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (req.method !== 'POST') {
     res.status(405).json({ error: 'Method not allowed. Use POST.' });
@@ -65,7 +101,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     return;
   }
 
-  const model = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
+  const model = process.env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL;
 
   try {
     const ai = new GoogleGenAI({ apiKey });
@@ -74,19 +110,11 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       parts: [{ text: m.content }],
     }));
 
+    const stream = await createGeminiStream(ai, model, contents);
+
     res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
     res.setHeader('Cache-Control', 'no-cache, no-transform');
     res.setHeader('Connection', 'keep-alive');
-
-    const stream = await ai.models.generateContentStream({
-      model,
-      contents,
-      config: {
-        systemInstruction: THRIVE_SYSTEM_INSTRUCTION,
-        temperature: 0.75,
-        maxOutputTokens: 1024,
-      },
-    });
 
     for await (const chunk of stream) {
       const text = chunk.text;

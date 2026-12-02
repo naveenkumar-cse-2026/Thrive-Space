@@ -35,7 +35,7 @@ THRIVE SPACE is a responsive, installable PWA (Progressive Web App) mental welln
    VITE_SUPABASE_URL=https://your-project-id.supabase.co
    VITE_SUPABASE_ANON_KEY=your-supabase-anon-key
    GEMINI_API_KEY=your-gemini-api-key
-   GEMINI_MODEL=gemini-2.5-flash
+   GEMINI_MODEL=gemini-3.5-flash-lite
    ```
    > **Security**: Never prefix `GEMINI_API_KEY` with `VITE_`. It is only read server-side in `api/chat.ts` and `vite.config.ts`.
 
@@ -59,5 +59,5 @@ THRIVE SPACE is a responsive, installable PWA (Progressive Web App) mental welln
    - `VITE_SUPABASE_URL` (Production, Preview, Development)
    - `VITE_SUPABASE_ANON_KEY` (Production, Preview, Development)
    - `GEMINI_API_KEY` (Production, Preview, Development — **Server-side secret**)
-   - `GEMINI_MODEL` = `gemini-2.5-flash` (Optional)
+   - `GEMINI_MODEL` = `gemini-3.5-flash-lite` (Optional)
 4. Deploy! Vercel automatically builds the Vite frontend and serves `api/chat.ts` at `/api/chat`.

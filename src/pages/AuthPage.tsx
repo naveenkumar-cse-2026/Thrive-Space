@@ -48,6 +48,7 @@ export const AuthPage: React.FC = () => {
   const [googleLoading, setGoogleLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const [touched, setTouched] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
     if (isPasswordRecovery || searchParams.get('reset') === 'true') {
@@ -67,6 +68,27 @@ export const AuthPage: React.FC = () => {
   };
 
   const validateEmail = (val: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(val.trim());
+
+  const nameError =
+    mode === 'signup' && touched.fullName && fullName.trim().length < 2
+      ? 'Full name must be at least 2 characters.'
+      : null;
+  const emailError =
+    mode !== 'new-password' && touched.email && !validateEmail(email)
+      ? 'Please enter a valid email address.'
+      : null;
+  const passwordError =
+    (mode === 'login' || mode === 'signup' || mode === 'new-password') &&
+    touched.password &&
+    password.length < 6
+      ? 'Password must be at least 6 characters.'
+      : null;
+  const confirmError =
+    (mode === 'signup' || mode === 'new-password') &&
+    touched.confirmPassword &&
+    confirmPassword !== password
+      ? 'Passwords do not match.'
+      : null;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -125,15 +147,12 @@ export const AuthPage: React.FC = () => {
         return;
       }
       setSubmitting(true);
-      const { error, needsVerification } = await signUpWithEmail(fullName, email, password);
+      const { error } = await signUpWithEmail(fullName, email, password);
       setSubmitting(false);
       if (error) {
         setErrorMsg(error);
-      } else if (needsVerification) {
-        setSuccessMsg(
-          'Account created! Please check your email inbox and click the verification link to activate your account.'
-        );
       } else {
+        setSuccessMsg('Account created! Entering your space...');
         navigate('/home', { replace: true });
       }
       return;
@@ -260,12 +279,14 @@ export const AuthPage: React.FC = () => {
                     type="text"
                     value={fullName}
                     onChange={(e) => setFullName(e.target.value)}
+                    onBlur={() => setTouched((t) => ({ ...t, fullName: true }))}
                     placeholder="Your name"
                     autoComplete="name"
                     required
                     className="w-full rounded-2xl bg-white/85 border border-white/90 pl-10 pr-4 py-3 text-sm text-[#252734] placeholder:text-[#A3A6B8] focus:outline-none focus:ring-2 focus:ring-[#B59CE2]/60 transition"
                   />
                 </div>
+                {nameError && <p className="mt-1 text-[11px] text-rose-600">{nameError}</p>}
               </div>
             )}
 
@@ -278,12 +299,14 @@ export const AuthPage: React.FC = () => {
                     type="email"
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
+                    onBlur={() => setTouched((t) => ({ ...t, email: true }))}
                     placeholder="you@example.com"
                     autoComplete="email"
                     required
                     className="w-full rounded-2xl bg-white/85 border border-white/90 pl-10 pr-4 py-3 text-sm text-[#252734] placeholder:text-[#A3A6B8] focus:outline-none focus:ring-2 focus:ring-[#B59CE2]/60 transition"
                   />
                 </div>
+                {emailError && <p className="mt-1 text-[11px] text-rose-600">{emailError}</p>}
               </div>
             )}
 
@@ -298,6 +321,7 @@ export const AuthPage: React.FC = () => {
                     type={showPassword ? 'text' : 'password'}
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
+                    onBlur={() => setTouched((t) => ({ ...t, password: true }))}
                     placeholder="••••••••"
                     autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
                     required
@@ -312,6 +336,7 @@ export const AuthPage: React.FC = () => {
                     {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                   </button>
                 </div>
+                {passwordError && <p className="mt-1 text-[11px] text-rose-600">{passwordError}</p>}
               </div>
             )}
 
@@ -324,12 +349,14 @@ export const AuthPage: React.FC = () => {
                     type={showPassword ? 'text' : 'password'}
                     value={confirmPassword}
                     onChange={(e) => setConfirmPassword(e.target.value)}
+                    onBlur={() => setTouched((t) => ({ ...t, confirmPassword: true }))}
                     placeholder="••••••••"
                     autoComplete="new-password"
                     required
                     className="w-full rounded-2xl bg-white/85 border border-white/90 pl-10 pr-4 py-3 text-sm text-[#252734] placeholder:text-[#A3A6B8] focus:outline-none focus:ring-2 focus:ring-[#B59CE2]/60 transition"
                   />
                 </div>
+                {confirmError && <p className="mt-1 text-[11px] text-rose-600">{confirmError}</p>}
               </div>
             )}
 
