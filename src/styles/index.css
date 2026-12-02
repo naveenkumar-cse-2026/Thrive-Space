@@ -1,0 +1,111 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --font-sans: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    --font-serif: 'Playfair Display', Georgia, serif;
+    --color-lavender: #B8A4E3;
+    --color-lavender-deep: #8E7CC3;
+    --color-mint: #89C9B8;
+    --color-mint-deep: #5EA897;
+    --color-pink: #F3CBD6;
+    --color-gold: #E4C588;
+    --color-ink: #252734;
+    --color-muted: #6E7185;
+  }
+
+  html,
+  body {
+    font-family: var(--font-sans);
+    color: var(--color-ink);
+    background: linear-gradient(155deg, #F6F3FC 0%, #FFFFFF 48%, #F1F8F5 100%);
+    min-height: 100dvh;
+    overflow-x: hidden;
+  }
+}
+
+.font-serif-italic {
+  font-family: var(--font-serif);
+  font-style: italic;
+}
+
+/* Pastel ambient backdrop matching the 12-page PDF */
+.thrive-bg {
+  background:
+    radial-gradient(circle at 12% 10%, rgba(196, 178, 236, 0.28) 0%, transparent 42%),
+    radial-gradient(circle at 88% 18%, rgba(162, 220, 202, 0.26) 0%, transparent 40%),
+    radial-gradient(circle at 80% 86%, rgba(243, 203, 214, 0.22) 0%, transparent 42%),
+    radial-gradient(circle at 18% 82%, rgba(196, 178, 236, 0.18) 0%, transparent 45%),
+    linear-gradient(180deg, #F8F6FC 0%, #FCFCFE 55%, #F3F9F6 100%);
+}
+
+.thrive-auth-bg {
+  background:
+    radial-gradient(circle at 18% 15%, rgba(177, 156, 232, 0.45) 0%, transparent 45%),
+    radial-gradient(circle at 85% 22%, rgba(168, 216, 203, 0.45) 0%, transparent 48%),
+    radial-gradient(circle at 50% 85%, rgba(166, 221, 200, 0.42) 0%, transparent 50%),
+    radial-gradient(circle at 15% 78%, rgba(199, 178, 236, 0.35) 0%, transparent 45%),
+    linear-gradient(160deg, #ECE6F8 0%, #F7F5FC 48%, #E4F3EC 100%);
+}
+
+/* Glassmorphism cards */
+.glass-card {
+  background: rgba(255, 255, 255, 0.78);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid rgba(255, 255, 255, 0.85);
+  box-shadow: 0 10px 30px -12px rgba(96, 86, 138, 0.12), 0 2px 8px -2px rgba(96, 86, 138, 0.06);
+}
+
+.glass-auth-card {
+  background: rgba(255, 255, 255, 0.62);
+  backdrop-filter: blur(24px);
+  -webkit-backdrop-filter: blur(24px);
+  border: 1px solid rgba(255, 255, 255, 0.78);
+  box-shadow: 0 20px 50px -15px rgba(98, 86, 142, 0.18);
+}
+
+.glass-nav {
+  background: rgba(255, 255, 255, 0.88);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  border: 1px solid rgba(255, 255, 255, 0.92);
+  box-shadow: 0 12px 32px -8px rgba(84, 72, 128, 0.16);
+}
+
+/* Primary lavender-to-mint gradient button */
+.btn-thrive-gradient {
+  background: linear-gradient(95deg, #B59CE2 0%, #8FD2B8 100%);
+  color: #FFFFFF;
+  box-shadow: 0 10px 24px -8px rgba(139, 168, 176, 0.55);
+  transition: transform 0.18s ease, box-shadow 0.18s ease, filter 0.18s ease;
+}
+
+.btn-thrive-gradient:hover:not(:disabled) {
+  filter: brightness(1.03);
+  transform: translateY(-1px);
+  box-shadow: 0 14px 28px -8px rgba(139, 168, 176, 0.65);
+}
+
+.btn-thrive-gradient:active:not(:disabled) {
+  transform: translateY(0);
+}
+
+/* Custom subtle scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(154, 141, 194, 0.3);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(154, 141, 194, 0.5);
+}

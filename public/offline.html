@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Offline – THRIVE SPACE</title>
+    <style>
+      body {
+        margin: 0;
+        min-height: 100vh;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+        background: linear-gradient(155deg, #F6F3FC 0%, #FFFFFF 50%, #F1F8F5 100%);
+        color: #252734;
+        padding: 24px;
+        text-align: center;
+      }
+      .card {
+        max-width: 380px;
+        background: rgba(255, 255, 255, 0.85);
+        border-radius: 28px;
+        padding: 32px;
+        box-shadow: 0 18px 40px -15px rgba(96, 86, 138, 0.2);
+      }
+      h1 { font-size: 20px; margin: 0 0 8px; }
+      p { font-size: 14px; color: #6E7185; line-height: 1.5; margin: 0 0 20px; }
+      button {
+        border: 0;
+        border-radius: 9999px;
+        padding: 12px 24px;
+        font-weight: 600;
+        color: #fff;
+        background: linear-gradient(95deg, #B59CE2 0%, #8FD2B8 100%);
+        cursor: pointer;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="card">
+      <h1>You're currently offline</h1>
+      <p>Take a slow breath. Once your internet connection returns, THRIVE SPACE will reconnect automatically.</p>
+      <button onclick="window.location.reload()">Try Again</button>
+    </div>
+  </body>
+</html>
