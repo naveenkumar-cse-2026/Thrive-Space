@@ -4,6 +4,7 @@ import { defineConfig, type Plugin } from 'vite';
 import dotenv from 'dotenv';
 import { GoogleGenAI } from '@google/genai';
 import { createGeminiStream, DEFAULT_GEMINI_MODEL, validateMessages } from './api/chat.ts';
+import { mintLiveEphemeralToken } from './api/live-token.ts';
 
 dotenv.config();
 
@@ -15,6 +16,29 @@ function localGeminiApiPlugin(): Plugin {
   return {
     name: 'thrive-local-gemini-api',
     configureServer(server) {
+      server.middlewares.use('/api/live-token', async (req, res, next) => {
+        if (req.method !== 'POST') {
+          if (req.method === 'GET') {
+            res.statusCode = 405;
+            res.end(JSON.stringify({ error: 'Method not allowed' }));
+            return;
+          }
+          return next();
+        }
+        const authHeader = req.headers.authorization;
+        const bearer = authHeader?.startsWith('Bearer ') ? authHeader.slice(7).trim() : undefined;
+        try {
+          const result = await mintLiveEphemeralToken(bearer);
+          res.statusCode = result.status;
+          res.setHeader('Content-Type', 'application/json');
+          res.end(JSON.stringify(result.body));
+        } catch (err: unknown) {
+          res.statusCode = 500;
+          res.setHeader('Content-Type', 'application/json');
+          res.end(JSON.stringify({ error: err instanceof Error ? err.message : 'Token error' }));
+        }
+      });
+
       server.middlewares.use('/api/chat', async (req, res, next) => {
         if (req.method !== 'POST') {
           if (req.method === 'GET') {

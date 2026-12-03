@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
 import { Home, Compass, MessageCircleHeart, User, Download, X } from 'lucide-react';
 import { ThriveLogo } from '../components/ThriveLogo';
+import { VoiceAssistantOverlay } from '../components/VoiceAssistantOverlay';
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -152,6 +153,8 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
           );
         })}
       </nav>
+      {/* Floating 3D AI Voice Buddy & Full-Screen Overlay */}
+      <VoiceAssistantOverlay />
     </div>
   );
 };
