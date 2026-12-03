@@ -1,11 +1,15 @@
 import { GoogleGenAI, Modality, type LiveServerMessage, type Session } from '@google/genai';
 
 export type VoiceAssistantState =
-  | 'disconnected'
+  | 'idle'
   | 'connecting'
   | 'listening'
+  | 'user-speaking'
   | 'thinking'
-  | 'speaking';
+  | 'responding'
+  | 'speaking'
+  | 'reconnecting'
+  | 'error';
 
 export interface TranscriptItem {
   id: string;
@@ -91,7 +95,8 @@ class ThriveMicProcessor extends AudioWorkletProcessor {
   process(inputs) {
     const input = inputs[0];
     if (input && input[0] && input[0].length > 0) {
-      this.port.postMessage(input[0]);
+      // Copy buffer before posting so Web Audio ring buffer never overwrites it
+      this.port.postMessage(new Float32Array(input[0]));
     }
     return true;
   }
@@ -117,23 +122,61 @@ export class GeminiLiveVoiceClient {
   private currentOutputTranscript = '';
   private currentInputId = '';
   private currentOutputId = '';
+  private currentState: VoiceAssistantState = 'idle';
+  private lastSpeechAt = 0;
+  private userWasSpeaking = false;
 
   constructor(callbacks: GeminiLiveCallbacks) {
     this.callbacks = callbacks;
+  }
+
+  private emitState(next: VoiceAssistantState) {
+    if (this.currentState !== next) {
+      this.currentState = next;
+      this.callbacks.onStateChange(next);
+    }
   }
 
   public setMuted(muted: boolean) {
     this.muted = muted;
     if (muted) {
       this.callbacks.onInputLevel(0);
+      if (this.currentState === 'user-speaking') {
+        this.emitState('listening');
+      }
     }
   }
 
-  public async connect(supabaseAccessToken?: string): Promise<void> {
+  public async connect(supabaseAccessToken?: string, isReconnect = false): Promise<void> {
     this.closed = false;
-    this.callbacks.onStateChange('connecting');
+    this.emitState(isReconnect ? 'reconnecting' : 'connecting');
 
-    // 1. Request microphone permission early & cleanly
+    // 1. Create & resume AudioContexts synchronously during user gesture so Chrome/Android never suspend them
+    const AudioCtx =
+      window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+
+    try {
+      this.playbackCtx = new AudioCtx({ sampleRate: 24000 });
+      if (this.playbackCtx.state === 'suspended') {
+        await this.playbackCtx.resume();
+      }
+      this.analyser = this.playbackCtx.createAnalyser();
+      this.analyser.fftSize = 256;
+      this.analyser.connect(this.playbackCtx.destination);
+      this.nextPlayTime = this.playbackCtx.currentTime;
+
+      this.captureCtx = new AudioCtx();
+      if (this.captureCtx.state === 'suspended') {
+        await this.captureCtx.resume();
+      }
+    } catch {
+      this.cleanup();
+      this.emitState('error');
+      this.callbacks.onError('Could not initialize browser audio. Please check your browser audio settings.');
+      return;
+    }
+
+    // 2. Request microphone permission
     try {
       this.micStream = await navigator.mediaDevices.getUserMedia({
         audio: {
@@ -144,12 +187,13 @@ export class GeminiLiveVoiceClient {
         },
       });
     } catch {
-      this.callbacks.onStateChange('disconnected');
+      this.cleanup();
+      this.emitState('error');
       this.callbacks.onError('Microphone permission is required for voice chat. Please allow microphone access.');
       return;
     }
 
-    // 2. Fetch short-lived ephemeral token from our secure backend
+    // 3. Fetch short-lived ephemeral token from our secure backend
     let tokenData: { token: string; model: string };
     try {
       const res = await fetch('/api/live-token', {
@@ -165,20 +209,17 @@ export class GeminiLiveVoiceClient {
       }
       tokenData = json as { token: string; model: string };
     } catch (err: unknown) {
-      this.cleanupMedia();
-      this.callbacks.onStateChange('disconnected');
+      this.cleanup();
+      this.emitState('error');
       this.callbacks.onError(err instanceof Error ? err.message : 'Unable to connect to voice server.');
       return;
     }
 
-    // 3. Setup playback AudioContext (24kHz) + Analyser for 3D mouth lip-sync
-    const AudioCtx =
-      window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-    this.playbackCtx = new AudioCtx({ sampleRate: 24000 });
-    this.analyser = this.playbackCtx.createAnalyser();
-    this.analyser.fftSize = 256;
-    this.analyser.connect(this.playbackCtx.destination);
-    this.nextPlayTime = this.playbackCtx.currentTime;
+    if (this.closed) {
+      this.cleanup();
+      return;
+    }
+
     this.startOutputAnalyserLoop();
 
     // 4. Connect to Gemini Live WebSocket using ephemeral token
@@ -188,7 +229,7 @@ export class GeminiLiveVoiceClient {
         httpOptions: { apiVersion: 'v1alpha' },
       });
 
-      this.session = await ai.live.connect({
+      const session = await ai.live.connect({
         model: tokenData.model,
         config: {
           responseModalities: [Modality.AUDIO],
@@ -205,54 +246,80 @@ export class GeminiLiveVoiceClient {
         },
         callbacks: {
           onopen: () => {
-            if (this.closed) return;
-            this.callbacks.onStateChange('listening');
-            this.startMicStreaming().catch((e: unknown) => {
-              this.callbacks.onError(e instanceof Error ? e.message : 'Microphone streaming failed.');
-            });
+            // Note: `session` is assigned right after `await ai.live.connect(...)` resolves.
+            if (!this.closed) {
+              this.emitState('listening');
+            }
           },
           onmessage: (msg: LiveServerMessage) => {
             this.handleServerMessage(msg);
           },
           onerror: () => {
             if (!this.closed) {
+              this.emitState('error');
               this.callbacks.onError('Voice connection interrupted. Tap Reconnect to continue.');
             }
           },
           onclose: () => {
             if (!this.closed) {
               this.cleanupMedia();
-              this.callbacks.onStateChange('disconnected');
+              this.emitState('idle');
             }
           },
         },
       });
+
+      // Assign session BEFORE starting microphone streaming!
+      this.session = session;
+      if (this.closed) {
+        this.cleanup();
+        return;
+      }
+
+      this.emitState('listening');
+      await this.startMicStreaming();
     } catch (err: unknown) {
       this.cleanup();
-      this.callbacks.onStateChange('disconnected');
+      this.emitState('error');
       this.callbacks.onError(err instanceof Error ? err.message : 'Failed to connect to Gemini Live.');
     }
   }
 
   private async startMicStreaming() {
-    if (!this.micStream || !this.session) return;
+    if (!this.micStream || !this.session || !this.captureCtx) return;
 
-    const AudioCtx =
-      window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-    this.captureCtx = new AudioCtx();
+    if (this.captureCtx.state === 'suspended') {
+      await this.captureCtx.resume();
+    }
+
     const source = this.captureCtx.createMediaStreamSource(this.micStream);
     const inputSampleRate = this.captureCtx.sampleRate;
 
     const sendPcmChunk = (floatChunk: Float32Array) => {
       if (this.closed || !this.session || this.muted) return;
 
-      // Calculate RMS for listening animation & mic level ring
       let sumSq = 0;
       for (let i = 0; i < floatChunk.length; i++) {
         sumSq += floatChunk[i] * floatChunk[i];
       }
       const rms = Math.sqrt(sumSq / floatChunk.length);
-      this.callbacks.onInputLevel(Math.min(1, rms * 5));
+      const level = Math.min(1, rms * 5.5);
+      this.callbacks.onInputLevel(level);
+
+      // Update live user-speaking / thinking indicators based on voice activity
+      const now = performance.now();
+      if (this.activeSources.size === 0) {
+        if (level > 0.045) {
+          this.lastSpeechAt = now;
+          this.userWasSpeaking = true;
+          this.emitState('user-speaking');
+        } else if (this.userWasSpeaking && now - this.lastSpeechAt > 850) {
+          this.userWasSpeaking = false;
+          if (this.currentState === 'user-speaking') {
+            this.emitState('thinking');
+          }
+        }
+      }
 
       const pcm16 = downsampleTo16k(floatChunk, inputSampleRate);
       const base64 = arrayBufferToBase64(pcm16.buffer as ArrayBuffer);
@@ -280,7 +347,6 @@ export class GeminiLiveVoiceClient {
           sendPcmChunk(event.data);
         };
         source.connect(this.workletNode);
-        // Connect to a silent gain node so AudioWorklet keeps ticking in Chrome without audio feedback
         const silentGain = this.captureCtx.createGain();
         silentGain.gain.value = 0;
         this.workletNode.connect(silentGain);
@@ -310,7 +376,8 @@ export class GeminiLiveVoiceClient {
     // User interrupted the AI while speaking -> stop playback immediately!
     if (serverContent.interrupted) {
       this.stopAllPlayback();
-      this.callbacks.onStateChange('listening');
+      this.userWasSpeaking = false;
+      this.emitState('listening');
       return;
     }
 
@@ -335,6 +402,9 @@ export class GeminiLiveVoiceClient {
         this.currentOutputId = crypto.randomUUID();
       }
       this.currentOutputTranscript += serverContent.outputTranscription.text;
+      if (this.activeSources.size === 0) {
+        this.emitState('responding');
+      }
       this.callbacks.onTranscript({
         id: this.currentOutputId,
         role: 'assistant',
@@ -355,12 +425,13 @@ export class GeminiLiveVoiceClient {
         }
       }
       if (hasAudio) {
-        this.callbacks.onStateChange('speaking');
+        this.userWasSpeaking = false;
+        this.emitState('speaking');
       }
     }
 
     if (serverContent.generationComplete && this.activeSources.size === 0) {
-      this.callbacks.onStateChange('thinking');
+      this.emitState('thinking');
     }
 
     if (serverContent.turnComplete) {
@@ -388,7 +459,7 @@ export class GeminiLiveVoiceClient {
       this.currentOutputId = '';
 
       if (this.activeSources.size === 0) {
-        this.callbacks.onStateChange('listening');
+        this.emitState('listening');
       }
     }
   }
@@ -421,7 +492,7 @@ export class GeminiLiveVoiceClient {
       this.activeSources.delete(source);
       if (this.activeSources.size === 0 && !this.closed) {
         this.callbacks.onOutputLevel(0);
-        this.callbacks.onStateChange('listening');
+        this.emitState('listening');
       }
     };
   }
@@ -497,7 +568,7 @@ export class GeminiLiveVoiceClient {
   public disconnect() {
     this.closed = true;
     this.cleanup();
-    this.callbacks.onStateChange('disconnected');
+    this.emitState('idle');
   }
 
   private cleanup() {

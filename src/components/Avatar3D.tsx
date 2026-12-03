@@ -262,21 +262,31 @@ export const Avatar3D: React.FC<Avatar3DProps> = ({
       const reactionBounce = isReacting ? Math.abs(Math.sin(t * 14)) * 0.18 : 0;
 
       // Idle / State body motion
-      if (currentState === 'speaking') {
+      if (currentState === 'speaking' || currentState === 'responding') {
         buddy.position.y = Math.sin(t * 4.5) * 0.07 + smoothMouth * 0.08 + reactionBounce;
         headGroup.rotation.z = Math.sin(t * 3.2) * 0.06;
         headGroup.rotation.x = Math.sin(t * 5.0) * 0.05;
         headGroup.rotation.y = Math.sin(t * 1.8) * 0.08;
+      } else if (currentState === 'user-speaking') {
+        buddy.position.y = Math.sin(t * 3.0) * 0.06 + smoothInput * 0.06 + reactionBounce;
+        headGroup.rotation.x = -0.1 + smoothInput * 0.08;
+        headGroup.rotation.z = Math.sin(t * 2.1) * 0.05;
+        headGroup.rotation.y = Math.sin(t * 1.2) * 0.04;
       } else if (currentState === 'listening') {
         buddy.position.y = Math.sin(t * 2.2) * 0.05 + reactionBounce;
-        headGroup.rotation.x = -0.06 + smoothInput * 0.08;
+        headGroup.rotation.x = -0.05;
         headGroup.rotation.z = Math.sin(t * 1.4) * 0.04;
         headGroup.rotation.y = Math.sin(t * 0.9) * 0.05;
-      } else if (currentState === 'thinking' || currentState === 'connecting') {
+      } else if (currentState === 'thinking' || currentState === 'connecting' || currentState === 'reconnecting') {
         buddy.position.y = Math.sin(t * 3.0) * 0.06 + reactionBounce;
         headGroup.rotation.z = 0.11;
         headGroup.rotation.x = -0.08;
         headGroup.rotation.y = Math.sin(t * 2.2) * 0.18;
+      } else if (currentState === 'error') {
+        buddy.position.y = Math.sin(t * 1.4) * 0.03 + reactionBounce;
+        headGroup.rotation.z = -0.08;
+        headGroup.rotation.x = 0.08;
+        headGroup.rotation.y = Math.sin(t * 4.0) * 0.04;
       } else {
         buddy.position.y = Math.sin(t * 1.6) * 0.06 + reactionBounce;
         headGroup.rotation.z = Math.sin(t * 0.9) * 0.03;
@@ -299,12 +309,14 @@ export const Avatar3D: React.FC<Avatar3DProps> = ({
 
       // Eyebrow expressions
       const browLift =
-        currentState === 'speaking'
+        currentState === 'speaking' || currentState === 'responding'
           ? 0.04 + smoothMouth * 0.05
-          : currentState === 'listening'
-          ? 0.03 + smoothInput * 0.04
-          : currentState === 'thinking'
+          : currentState === 'listening' || currentState === 'user-speaking'
+          ? 0.03 + smoothInput * 0.05
+          : currentState === 'thinking' || currentState === 'reconnecting'
           ? 0.05
+          : currentState === 'error'
+          ? -0.03
           : 0;
       leftBrow.position.y = 0.29 + browLift;
       rightBrow.position.y = 0.29 + browLift;
@@ -312,7 +324,7 @@ export const Avatar3D: React.FC<Avatar3DProps> = ({
       // Synchronized 3D Mouth Movement
       if (currentState === 'speaking') {
         mouthMesh.scale.set(1 + smoothMouth * 1.9, 0.85 + smoothMouth * 0.45, 1);
-      } else if (currentState === 'listening') {
+      } else if (currentState === 'user-speaking' || currentState === 'listening') {
         mouthMesh.scale.set(0.75 + smoothInput * 0.3, 0.85, 1);
       } else if (isReacting) {
         mouthMesh.scale.set(1.4, 1.2, 1);
@@ -321,7 +333,8 @@ export const Avatar3D: React.FC<Avatar3DProps> = ({
       }
 
       // Halo & Ear-pod glow
-      const haloSpeed = currentState === 'thinking' || currentState === 'connecting' ? 2.4 : 0.7;
+      const haloSpeed =
+        currentState === 'thinking' || currentState === 'connecting' || currentState === 'reconnecting' ? 2.4 : 0.7;
       haloMesh.rotation.z = t * haloSpeed;
       haloMesh.scale.setScalar(1 + smoothInput * 0.1 + smoothMouth * 0.08);
       podMat.emissiveIntensity = 0.4 + smoothInput * 1.2 + smoothMouth * 0.8;

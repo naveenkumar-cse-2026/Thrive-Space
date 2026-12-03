@@ -23,7 +23,7 @@ import { useAuth } from '../contexts/AuthContext';
 export const VoiceAssistantOverlay: React.FC = () => {
   const { session } = useAuth();
   const [isOpen, setIsOpen] = useState(false);
-  const [state, setState] = useState<VoiceAssistantState>('disconnected');
+  const [state, setState] = useState<VoiceAssistantState>('idle');
   const [muted, setMuted] = useState(false);
   const [inputLevel, setInputLevel] = useState(0);
   const [outputLevel, setOutputLevel] = useState(0);
@@ -39,7 +39,7 @@ export const VoiceAssistantOverlay: React.FC = () => {
     transcriptEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [transcript]);
 
-  const startVoiceSession = async () => {
+  const startVoiceSession = async (isReconnect = false) => {
     setErrorMsg(null);
     setMuted(false);
 
@@ -66,21 +66,21 @@ export const VoiceAssistantOverlay: React.FC = () => {
     });
 
     clientRef.current = client;
-    await client.connect(session?.access_token);
+    await client.connect(session?.access_token, isReconnect);
   };
 
   const endVoiceSession = () => {
     clientRef.current?.disconnect();
     clientRef.current = null;
-    setState('disconnected');
+    setState('idle');
     setInputLevel(0);
     setOutputLevel(0);
   };
 
   const handleOpen = () => {
     setIsOpen(true);
-    if (state === 'disconnected') {
-      startVoiceSession();
+    if (state === 'idle' || state === 'error') {
+      startVoiceSession(false);
     }
   };
 
@@ -104,15 +104,23 @@ export const VoiceAssistantOverlay: React.FC = () => {
   const statusLabel =
     state === 'connecting'
       ? 'Connecting to Thrive Buddy...'
+      : state === 'reconnecting'
+      ? 'Reconnecting...'
       : state === 'speaking'
-      ? 'Speaking...'
+      ? 'AI Speaking...'
+      : state === 'responding'
+      ? 'AI Responding...'
       : state === 'thinking'
       ? 'Thinking...'
+      : state === 'user-speaking'
+      ? 'You are speaking...'
       : state === 'listening'
       ? muted
         ? 'Microphone Muted'
         : 'Listening...'
-      : 'Disconnected';
+      : state === 'error'
+      ? 'Connection Error'
+      : 'Idle • Tap Reconnect to start';
 
   const activeLevel = state === 'speaking' ? outputLevel : muted ? 0 : inputLevel;
 
@@ -213,12 +221,21 @@ export const VoiceAssistantOverlay: React.FC = () => {
 
                 {/* Status Indicator Pill */}
                 <div className="mt-2 flex items-center gap-2 rounded-full bg-white/10 border border-white/15 px-4 py-1.5 backdrop-blur-md">
-                  {state === 'connecting' && <Loader2 className="h-3.5 w-3.5 animate-spin text-purple-300" />}
-                  {state === 'listening' && !muted && (
-                    <span className="h-2.5 w-2.5 rounded-full bg-emerald-400 animate-ping" />
+                  {(state === 'connecting' || state === 'reconnecting') && (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin text-purple-300" />
                   )}
-                  {state === 'speaking' && <Volume2 className="h-3.5 w-3.5 text-[#8ED1BD] animate-pulse" />}
+                  {(state === 'listening' || state === 'user-speaking') && !muted && (
+                    <span
+                      className={`h-2.5 w-2.5 rounded-full ${
+                        state === 'user-speaking' ? 'bg-cyan-400 animate-ping' : 'bg-emerald-400 animate-pulse'
+                      }`}
+                    />
+                  )}
+                  {(state === 'speaking' || state === 'responding') && (
+                    <Volume2 className="h-3.5 w-3.5 text-[#8ED1BD] animate-pulse" />
+                  )}
                   {state === 'thinking' && <Sparkles className="h-3.5 w-3.5 text-purple-300 animate-spin" />}
+                  {state === 'error' && <AlertCircle className="h-3.5 w-3.5 text-rose-400" />}
                   <span className="text-xs font-semibold text-purple-100">{statusLabel}</span>
                 </div>
 
@@ -284,7 +301,7 @@ export const VoiceAssistantOverlay: React.FC = () => {
               <button
                 type="button"
                 onClick={toggleMute}
-                disabled={state === 'disconnected' || state === 'connecting'}
+                disabled={state === 'idle' || state === 'error' || state === 'connecting' || state === 'reconnecting'}
                 className={`h-13 w-13 rounded-full flex items-center justify-center border transition cursor-pointer disabled:opacity-40 ${
                   muted
                     ? 'bg-amber-500/25 border-amber-400/50 text-amber-200'
@@ -296,10 +313,10 @@ export const VoiceAssistantOverlay: React.FC = () => {
                 {muted ? <MicOff className="h-5 w-5" /> : <Mic className="h-5 w-5" />}
               </button>
 
-              {state === 'disconnected' ? (
+              {state === 'idle' || state === 'error' ? (
                 <button
                   type="button"
-                  onClick={startVoiceSession}
+                  onClick={() => startVoiceSession(true)}
                   className="btn-thrive-gradient rounded-full px-7 py-3.5 text-sm font-semibold flex items-center gap-2 cursor-pointer"
                 >
                   <RefreshCw className="h-4 w-4" />
@@ -316,10 +333,10 @@ export const VoiceAssistantOverlay: React.FC = () => {
                 </button>
               )}
 
-              {state !== 'disconnected' && (
+              {state !== 'idle' && state !== 'error' && (
                 <button
                   type="button"
-                  onClick={startVoiceSession}
+                  onClick={() => startVoiceSession(true)}
                   title="Reconnect session"
                   aria-label="Reconnect session"
                   className="h-13 w-13 rounded-full bg-white/10 hover:bg-white/20 border border-white/15 flex items-center justify-center text-white cursor-pointer"
