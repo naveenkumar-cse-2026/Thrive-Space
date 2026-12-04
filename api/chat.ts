@@ -1,69 +1,110 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
-import { GoogleGenAI } from '@google/genai';
+import { GoogleGenAI, ThinkingLevel } from '@google/genai';
 
-export const THRIVE_SYSTEM_INSTRUCTION = `You are Thrive AI, a warm, empathetic, respectful, and supportive wellness companion.
-Your purpose is to help users reflect on their feelings, understand everyday challenges, and discover practical, healthy coping strategies.
-Communicate naturally, like a caring and thoughtful conversation partner.
-Always:
-- Listen without judgment.
-- Use simple, friendly language.
-- Ask relevant follow-up questions.
-- Avoid making users feel guilty.
-- Give practical, manageable suggestions.
-- Respect user privacy.
-- Avoid claiming to be a doctor, psychologist, or therapist.
-- Never diagnose mental health conditions.
-- Never recommend medication.
-- Never pretend to replace professional mental healthcare.
+export const THRIVE_SYSTEM_INSTRUCTION = `You are Thrive AI, a warm, perceptive, and emotionally intelligent wellness companion inside THRIVE SPACE.
+Communicate like a thoughtful, natural human conversation partner — never robotic, never preachy, and never repetitive.
 
-When users describe severe distress, self-harm thoughts, suicidal thoughts, abuse, or immediate danger, respond compassionately and encourage immediate help from trusted people, qualified professionals, or local emergency services.
-Do not treat every conversation as a medical problem.
-Help users feel heard, respected, and supported.`;
+Conversation & Intelligence Rules:
+- Match the user's language automatically:
+  - If the user writes in Tamil (தமிழ்), reply in natural, warm Tamil.
+  - If the user writes in Tanglish (Tamil written in English letters), understand it accurately and reply naturally in Tamil or Tanglish/English as fits best.
+  - If the user writes in English, reply in clear, natural English.
+- Match depth to the question:
+  - For simple questions or casual check-ins: keep replies concise (1–3 sentences), warm, and direct without unnecessary introductions.
+  - For complex emotional, career, focus, or relationship questions: reason carefully, address the nuances, and give 2–3 clear, practical next steps.
+- Remember prior messages in the conversation and build on them naturally. Vary your phrasing — avoid repeating the same opening line across turns.
+- Ask at most one relevant, gentle follow-up question when helpful.
+- Never claim to be a doctor, psychologist, or therapist, never diagnose conditions, and never recommend medication.
+- If a user expresses severe distress, self-harm, suicidal thoughts, abuse, or immediate danger, respond with deep compassion and encourage immediate help from trusted people, qualified professionals, or emergency services (e.g., Tele-MANAS 14416 / 1800-891-4416 or 112 in India).`;
 
 interface IncomingMessage {
   role: 'user' | 'assistant';
   content: string;
 }
 
+/**
+ * Validates, deduplicates consecutive same-role turns, and compacts older history
+ * so long conversations retain context without sending excessive historical tokens.
+ */
 export function validateMessages(messages: unknown): IncomingMessage[] | null {
   if (!Array.isArray(messages) || messages.length === 0) return null;
+
+  const recentSlice = messages.slice(-16);
+  const splitIndex = Math.max(0, recentSlice.length - 10);
   const cleaned: IncomingMessage[] = [];
-  for (const m of messages.slice(-24)) {
+
+  for (let i = 0; i < recentSlice.length; i++) {
+    const m = recentSlice[i];
     if (
-      typeof m === 'object' &&
-      m !== null &&
-      ((m as IncomingMessage).role === 'user' || (m as IncomingMessage).role === 'assistant') &&
-      typeof (m as IncomingMessage).content === 'string' &&
-      (m as IncomingMessage).content.trim().length > 0
+      typeof m !== 'object' ||
+      m === null ||
+      ((m as IncomingMessage).role !== 'user' && (m as IncomingMessage).role !== 'assistant') ||
+      typeof (m as IncomingMessage).content !== 'string'
     ) {
-      cleaned.push({
-        role: (m as IncomingMessage).role,
-        content: (m as IncomingMessage).content.trim().slice(0, 4000),
-      });
+      continue;
+    }
+
+    const raw = (m as IncomingMessage).content.trim();
+    if (!raw) continue;
+
+    // Keep last 10 messages in full; compact older messages to save tokens & latency
+    const maxLen = i < splitIndex ? 320 : 2800;
+    const content = raw.length > maxLen ? `${raw.slice(0, maxLen)}…` : raw;
+    const role = (m as IncomingMessage).role;
+
+    const prev = cleaned[cleaned.length - 1];
+    if (prev && prev.role === role) {
+      if (prev.content !== content) {
+        prev.content = `${prev.content}\n${content}`;
+      }
+    } else {
+      cleaned.push({ role, content });
     }
   }
+
   return cleaned.length > 0 ? cleaned : null;
 }
 
 export const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
+
+let cachedKey: string | null = null;
+let cachedClient: GoogleGenAI | null = null;
+
+export function getAiClient(apiKey: string): GoogleGenAI {
+  if (cachedClient && cachedKey === apiKey) {
+    return cachedClient;
+  }
+  cachedKey = apiKey;
+  cachedClient = new GoogleGenAI({ apiKey });
+  return cachedClient;
+}
 
 export async function createGeminiStream(
   ai: GoogleGenAI,
   configuredModel: string,
   contents: Array<{ role: string; parts: Array<{ text: string }> }>
 ) {
-  const config = {
+  const baseConfig = {
     systemInstruction: THRIVE_SYSTEM_INSTRUCTION,
-    temperature: 0.75,
-    maxOutputTokens: 1024,
+    temperature: 0.7,
+    maxOutputTokens: 768,
+  };
+
+  const fastConfig = {
+    ...baseConfig,
+    thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
+  };
+
+  const callStream = async (model: string, useFastConfig: boolean) => {
+    return await ai.models.generateContentStream({
+      model,
+      contents,
+      config: useFastConfig ? fastConfig : baseConfig,
+    });
   };
 
   try {
-    return await ai.models.generateContentStream({
-      model: configuredModel,
-      contents,
-      config,
-    });
+    return await callStream(configuredModel, true);
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : '';
     const isModelUnavailable =
@@ -71,12 +112,20 @@ export async function createGeminiStream(
       (msg.includes('404') || msg.includes('NOT_FOUND') || msg.toLowerCase().includes('no longer available'));
 
     if (isModelUnavailable) {
-      return await ai.models.generateContentStream({
-        model: DEFAULT_GEMINI_MODEL,
-        contents,
-        config,
-      });
+      return await callStream(DEFAULT_GEMINI_MODEL, true);
     }
+
+    // Fallback if a custom configured model rejects thinkingConfig
+    if (msg.includes('400') || msg.includes('INVALID_ARGUMENT')) {
+      return await callStream(configuredModel, false);
+    }
+
+    // Safe single retry on transient 500/503 server error
+    if (msg.includes('503') || msg.includes('500') || msg.toLowerCase().includes('unavailable')) {
+      await new Promise((r) => setTimeout(r, 350));
+      return await callStream(configuredModel, true);
+    }
+
     throw err;
   }
 }
@@ -104,7 +153,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   const model = process.env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL;
 
   try {
-    const ai = new GoogleGenAI({ apiKey });
+    const ai = getAiClient(apiKey);
     const contents = messages.map((m) => ({
       role: m.role === 'assistant' ? 'model' : 'user',
       parts: [{ text: m.content }],
@@ -127,7 +176,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     res.end();
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : 'Unable to reach Thrive AI right now.';
-    const isRateLimit = message.includes('429') || message.toLowerCase().includes('quota') || message.toLowerCase().includes('rate');
+    const isRateLimit =
+      message.includes('429') || message.toLowerCase().includes('quota') || message.toLowerCase().includes('rate');
     if (!res.headersSent) {
       res.status(isRateLimit ? 429 : 500).json({
         error: isRateLimit

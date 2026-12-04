@@ -2,8 +2,7 @@ import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { defineConfig, type Plugin } from 'vite';
 import dotenv from 'dotenv';
-import { GoogleGenAI } from '@google/genai';
-import { createGeminiStream, DEFAULT_GEMINI_MODEL, validateMessages } from './api/chat.ts';
+import { createGeminiStream, DEFAULT_GEMINI_MODEL, getAiClient, validateMessages } from './api/chat.ts';
 import { mintLiveEphemeralToken } from './api/live-token.ts';
 
 dotenv.config();
@@ -89,7 +88,7 @@ function localGeminiApiPlugin(): Plugin {
           const model = process.env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL;
 
           try {
-            const ai = new GoogleGenAI({ apiKey });
+            const ai = getAiClient(apiKey);
             const contents = messages.map((m: { role: 'user' | 'assistant'; content: string }) => ({
               role: m.role === 'assistant' ? 'model' : 'user',
               parts: [{ text: m.content }],

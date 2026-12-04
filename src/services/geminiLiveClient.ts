@@ -141,6 +141,12 @@ export class GeminiLiveVoiceClient {
     this.muted = muted;
     if (muted) {
       this.callbacks.onInputLevel(0);
+      this.userWasSpeaking = false;
+      try {
+        this.session?.sendRealtimeInput({ audioStreamEnd: true });
+      } catch {
+        // ignore if session not open
+      }
       if (this.currentState === 'user-speaking') {
         this.emitState('listening');
       }
@@ -373,9 +379,20 @@ export class GeminiLiveVoiceClient {
     const serverContent = msg.serverContent;
     if (!serverContent) return;
 
-    // User interrupted the AI while speaking -> stop playback immediately!
+    // User interrupted the AI while speaking -> stop playback immediately & finalize interrupted transcript!
     if (serverContent.interrupted) {
       this.stopAllPlayback();
+      if (this.currentOutputTranscript.trim() && this.currentOutputId) {
+        this.callbacks.onTranscript({
+          id: this.currentOutputId,
+          role: 'assistant',
+          text: this.currentOutputTranscript.trim(),
+          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+          isPartial: false,
+        });
+      }
+      this.currentOutputTranscript = '';
+      this.currentOutputId = '';
       this.userWasSpeaking = false;
       this.emitState('listening');
       return;

@@ -44,6 +44,13 @@ export const ChatPage: React.FC = () => {
   const [showSafetyModal, setShowSafetyModal] = useState(false);
 
   const bottomRef = useRef<HTMLDivElement | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    return () => {
+      abortRef.current?.abort();
+    };
+  }, []);
 
   const consentGiven = profile?.ai_consent_given ?? false;
 
@@ -100,6 +107,8 @@ export const ChatPage: React.FC = () => {
   }, [messages, streamingText, isSending]);
 
   const handleNewConversation = async () => {
+    abortRef.current?.abort();
+    setIsSending(false);
     setErrorMsg(null);
     setStreamingText('');
     setActiveSessionId(null);
@@ -108,6 +117,8 @@ export const ChatPage: React.FC = () => {
   };
 
   const handleClearConversation = async () => {
+    abortRef.current?.abort();
+    setIsSending(false);
     if (!user || !activeSessionId) {
       setMessages([]);
       return;
@@ -122,35 +133,69 @@ export const ChatPage: React.FC = () => {
     const content = (textOverride ?? input).trim();
     if (!content || isSending || !user) return;
 
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+
     setErrorMsg(null);
     setInput('');
     setIsSending(true);
     setStreamingText('');
 
-    try {
-      let sessionId = activeSessionId;
-      if (!sessionId) {
+    const optimisticId = `temp-${crypto.randomUUID()}`;
+    const nowIso = new Date().toISOString();
+    const optimisticUserMsg: ChatMessage = {
+      id: optimisticId,
+      session_id: activeSessionId ?? 'pending',
+      user_id: user.id,
+      role: 'user',
+      content,
+      created_at: nowIso,
+      updated_at: nowIso,
+    };
+
+    const payloadMessages = [...messages, optimisticUserMsg].map((m) => ({
+      role: m.role,
+      content: m.content,
+    }));
+
+    setMessages((prev) => [...prev, optimisticUserMsg]);
+
+    // Run Supabase session/message persistence in parallel with Gemini streaming
+    // so DB latency never delays Time-To-First-Token.
+    const persistUserTurn = (async (): Promise<string> => {
+      let sid = activeSessionId;
+      if (!sid) {
         const title = content.length > 38 ? `${content.slice(0, 38)}...` : content;
         const created = await wellnessService.createChatSession(user.id, title);
-        sessionId = created.id;
+        sid = created.id;
         setActiveSessionId(created.id);
         setSessions((prev) => [created, ...prev]);
       }
 
       const savedUserMsg = await wellnessService.saveChatMessage({
-        sessionId,
+        sessionId: sid,
         userId: user.id,
         role: 'user',
         content,
       });
 
-      const updatedMessages = [...messages, savedUserMsg];
-      setMessages((prev) => (prev.some((m) => m.id === savedUserMsg.id) ? prev : [...prev, savedUserMsg]));
-
-      const aiResponse = await streamThriveChat(
-        updatedMessages.map((m) => ({ role: m.role, content: m.content })),
-        (partial) => setStreamingText(partial)
+      setMessages((prev) =>
+        prev
+          .map((m) => (m.id === optimisticId ? savedUserMsg : m))
+          .filter((m, idx, arr) => arr.findIndex((x) => x.id === m.id) === idx)
       );
+
+      return sid;
+    })();
+
+    try {
+      const [aiResponse, sessionId] = await Promise.all([
+        streamThriveChat(payloadMessages, (partial) => setStreamingText(partial), controller.signal),
+        persistUserTurn,
+      ]);
+
+      if (controller.signal.aborted) return;
 
       setStreamingText('');
       if (aiResponse.trim()) {
@@ -163,10 +208,13 @@ export const ChatPage: React.FC = () => {
         setMessages((prev) => (prev.some((m) => m.id === savedAiMsg.id) ? prev : [...prev, savedAiMsg]));
       }
     } catch (err) {
+      if (controller.signal.aborted) return;
       setStreamingText('');
       setErrorMsg(err instanceof Error ? err.message : 'Something went wrong. Please try again.');
     } finally {
-      setIsSending(false);
+      if (!controller.signal.aborted) {
+        setIsSending(false);
+      }
     }
   };
 
