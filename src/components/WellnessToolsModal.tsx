@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   X,
@@ -7,7 +7,6 @@ import {
   RotateCcw,
   CheckCircle2,
   Sparkles,
-  Volume2,
   Trash2,
   Plus,
   Copy,
@@ -26,6 +25,7 @@ import type {
 } from '../types';
 import { useAuth } from '../contexts/AuthContext';
 import { wellnessService } from '../services/wellnessService';
+import { GuidedAudioExperience } from './GuidedAudioExperience';
 
 interface WellnessToolsModalProps {
   isOpen: boolean;
@@ -47,6 +47,20 @@ export const WellnessToolsModal: React.FC<WellnessToolsModalProps> = ({
   onActivityCompleted,
 }) => {
   if (!isOpen) return null;
+
+  if (toolType === 'audio') {
+    return (
+      <AnimatePresence>
+        <GuidedAudioExperience
+          categorySlug={categorySlug}
+          initialTitle={resource?.audioConfig?.title || title}
+          initialDurationMinutes={resource?.audioConfig?.durationMinutes || 10}
+          onClose={onClose}
+          onComplete={onActivityCompleted}
+        />
+      </AnimatePresence>
+    );
+  }
 
   return (
     <AnimatePresence>
@@ -143,19 +157,6 @@ export const WellnessToolsModal: React.FC<WellnessToolsModalProps> = ({
 
             {toolType === 'wind-down' && (
               <WindDownRoutineTool categorySlug={categorySlug} onComplete={onActivityCompleted} />
-            )}
-
-            {toolType === 'audio' && (
-              <AmbientAudioTool
-                categorySlug={categorySlug}
-                title={resource?.audioConfig?.title || title}
-                description={
-                  resource?.audioConfig?.description || 'Soft calming harmonic soundscape for your mind.'
-                }
-                durationMinutes={resource?.audioConfig?.durationMinutes || 5}
-                frequencyHz={resource?.audioConfig?.frequencyHz || 432}
-                onComplete={onActivityCompleted}
-              />
             )}
 
             {toolType === 'article' && resource?.articleContent && (
@@ -1307,139 +1308,7 @@ const WindDownRoutineTool: React.FC<{ categorySlug: CategorySlug; onComplete?: (
   );
 };
 
-/* ---------------- 12. Web Audio Ambient Soundscape ---------------- */
-const AmbientAudioTool: React.FC<{
-  categorySlug: CategorySlug;
-  title: string;
-  description: string;
-  durationMinutes: number;
-  frequencyHz: number;
-  onComplete?: () => void;
-}> = ({ categorySlug, title, description, durationMinutes, frequencyHz, onComplete }) => {
-  const { user } = useAuth();
-  const [playing, setPlaying] = useState(false);
-  const [volume, setVolume] = useState(0.25);
-  const [secondsLeft, setSecondsLeft] = useState(durationMinutes * 60);
-  const audioCtxRef = useRef<AudioContext | null>(null);
-  const gainRef = useRef<GainNode | null>(null);
-
-  const stopAudio = () => {
-    if (audioCtxRef.current) {
-      audioCtxRef.current.close().catch(() => {});
-      audioCtxRef.current = null;
-      gainRef.current = null;
-    }
-    setPlaying(false);
-  };
-
-  useEffect(() => {
-    return () => {
-      if (audioCtxRef.current) {
-        audioCtxRef.current.close().catch(() => {});
-      }
-    };
-  }, []);
-
-  useEffect(() => {
-    if (gainRef.current) {
-      gainRef.current.gain.value = volume * 0.12;
-    }
-  }, [volume]);
-
-  useEffect(() => {
-    if (!playing) return;
-    const id = setInterval(() => {
-      setSecondsLeft((s) => {
-        if (s <= 1) {
-          stopAudio();
-          if (user) {
-            wellnessService
-              .recordProgress({
-                userId: user.id,
-                category: categorySlug,
-                activityId: `${categorySlug}-audio`,
-                activityTitle: title,
-                durationSeconds: durationMinutes * 60,
-              })
-              .then(() => onComplete?.())
-              .catch(() => {});
-          }
-          return 0;
-        }
-        return s - 1;
-      });
-    }, 1000);
-    return () => clearInterval(id);
-  }, [playing, user, categorySlug, title, durationMinutes, onComplete]);
-
-  const togglePlay = () => {
-    if (playing) {
-      stopAudio();
-      return;
-    }
-    const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-    const ctx = new Ctx();
-    const masterGain = ctx.createGain();
-    masterGain.gain.value = volume * 0.12;
-    masterGain.connect(ctx.destination);
-
-    // Warm harmonic chord pad
-    [frequencyHz, frequencyHz * 1.25, frequencyHz * 1.5].forEach((freq, i) => {
-      const osc = ctx.createOscillator();
-      osc.type = i === 0 ? 'sine' : 'triangle';
-      osc.frequency.value = freq;
-      const subGain = ctx.createGain();
-      subGain.gain.value = i === 0 ? 0.6 : 0.2;
-      osc.connect(subGain);
-      subGain.connect(masterGain);
-      osc.start();
-    });
-
-    audioCtxRef.current = ctx;
-    gainRef.current = masterGain;
-    setPlaying(true);
-  };
-
-  const mins = Math.floor(secondsLeft / 60);
-  const secs = secondsLeft % 60;
-
-  return (
-    <div className="space-y-5 text-center">
-      <div className="rounded-3xl bg-gradient-to-br from-[#EFEAF9] to-[#E7F4EE] p-6 space-y-2">
-        <Volume2 className="h-8 w-8 text-[#7B69B5] mx-auto" />
-        <h3 className="text-base font-bold text-[#252734]">{title}</h3>
-        <p className="text-xs text-[#6E7185]">{description}</p>
-        <p className="text-2xl font-mono font-bold text-[#252734] pt-2">
-          {String(mins).padStart(2, '0')}:{String(secs).padStart(2, '0')}
-        </p>
-      </div>
-
-      <div className="flex items-center gap-3 px-4">
-        <Volume2 className="h-4 w-4 text-[#6E7185]" />
-        <input
-          type="range"
-          min={0.05}
-          max={1}
-          step={0.05}
-          value={volume}
-          onChange={(e) => setVolume(Number(e.target.value))}
-          className="w-full accent-[#8E7CC3]"
-        />
-      </div>
-
-      <button
-        type="button"
-        onClick={togglePlay}
-        className="btn-thrive-gradient rounded-full px-8 py-3 text-sm font-semibold inline-flex items-center gap-2 cursor-pointer"
-      >
-        {playing ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
-        {playing ? 'Pause Soundscape' : 'Play Calming Audio'}
-      </button>
-    </div>
-  );
-};
-
-/* ---------------- 13. Article Reader ---------------- */
+/* ---------------- 12. Article Reader ---------------- */
 const ArticleReaderTool: React.FC<{
   categorySlug: CategorySlug;
   title: string;
